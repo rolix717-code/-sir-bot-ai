@@ -1386,9 +1386,13 @@ async function scheduledAnalysis(env) {
     const broadcasts = [];
     const selected = results.find(r => r.success && r.signal && ["BUY", "SELL"].includes(r.signal.decision));
     if (selected) {
+      // Fan out the same qualified A+ signal to each active customer's paired MT5 bridge.
+      // Queueing a signal does not authorize execution; each bridge has its own execution gate.
+      const distribution = await userQueueSignal(env, selected.signal);
+      console.log("SIR BOT customer signal distribution:", JSON.stringify(distribution));
       await recordSignalForTracking(env, selected.signal);
       const sent = await sendUniqueSignal(env, selected.signal);
-      broadcasts.push({ strategy: selected.signal.strategy, decision: selected.signal.decision, ...sent });
+      broadcasts.push({ strategy: selected.signal.strategy, decision: selected.signal.decision, queuedForBridges: distribution.queued, ...sent });
     } else {
       console.log("SIR BOT scheduled scan: no qualifying XAUUSD setup.", JSON.stringify(results.map(r => ({
         strategy: r.strategy?.id || r.signal?.strategy || "UNKNOWN",
@@ -1490,8 +1494,8 @@ async function ensureUserBridgeTables(env) {
   // Backward-compatible migration for installations created before strategy-aware queues.
   try { await env.DB.prepare(`ALTER TABLE mt5_user_signal_queue ADD COLUMN strategy TEXT NOT NULL DEFAULT 'NORMAL'`).run(); } catch (_) {}
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_mt5_user_queue ON mt5_user_signal_queue(bridge_id,status,expires_at,created_at)`).run();
-  // Safety migration: lock every existing and new bridge until separately reviewed.
-  await env.DB.prepare(`UPDATE mt5_bridges SET execution_enabled=0, demo_only=1`).run();
+  // Do not reset customer execution preferences on every request. New bridges
+  // already default to execution_enabled=0 and demo_only=1 in the table schema.
 }
 async function bridgeForRequest(request, env) {
   const token=(request.headers.get('Authorization')||'').replace(/^Bearer\s+/i,'').trim();
@@ -1509,11 +1513,21 @@ async function userBridgeRoutes(request,env,path){
     const body=await jsonBody(request); const label=String(body.label||'My MT5 terminal').trim().slice(0,60)||'My MT5 terminal';
     const id=crypto.randomUUID(), token=randomToken(), hash=await sha256(token), now=new Date().toISOString();
     await env.DB.prepare(`INSERT INTO mt5_bridges(id,user_id,token_hash,label,symbol,risk_percent,max_positions,daily_loss_limit,execution_enabled,demo_only,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(id,user.id,hash,label,'XAUUSDm',0.25,5,1,0,1,now).run();
-    return authResponse({success:true,bridge:{id,label,status:'active',symbol:'XAUUSDm',riskPercent:0.25,maxPositions:5,dailyLossLimit:1,executionEnabled:false,demoOnly:true},bridgeToken:token,warning:'MT5 execution is enabled for this connection. The local bridge supports verified DEMO and REAL MT5 accounts, detects the connected account mode, and enforces local position and risk limits.'},201);
+    return authResponse({success:true,bridge:{id,label,status:'active',symbol:'XAUUSDm',riskPercent:0.25,maxPositions:5,dailyLossLimit:1,executionEnabled:false,demoOnly:true},bridgeToken:token,warning:'Bridge paired successfully. Trading is OFF by default. Select DEMO or REAL and explicitly enable execution only after reviewing the account and risk settings.'},201);
   }
   if(path==='/mt5/bridges' && request.method==='GET'){
     const rows=await env.DB.prepare(`SELECT id,label,status,symbol,risk_percent,max_positions,daily_loss_limit,execution_enabled,demo_only,last_seen,created_at FROM mt5_bridges WHERE user_id=? ORDER BY created_at DESC`).bind(user.id).all();
     return authResponse({success:true,bridges:rows.results||[]});
+  }
+  const settingsMatch=path.match(/^\/mt5\/bridges\/([a-f0-9-]+)\/settings$/i);
+  if(settingsMatch && request.method==='POST'){
+    const body=await jsonBody(request);
+    const accountMode=String(body.accountMode||'').toUpperCase();
+    if(!['DEMO','REAL'].includes(accountMode) || typeof body.executionEnabled!=='boolean')
+      return authResponse({error:'Provide accountMode DEMO or REAL and executionEnabled true or false.'},400);
+    const r=await env.DB.prepare(`UPDATE mt5_bridges SET demo_only=?,execution_enabled=? WHERE id=? AND user_id=? AND status='active'`).bind(accountMode==='DEMO'?1:0,body.executionEnabled?1:0,settingsMatch[1],user.id).run();
+    if(!(r.meta?.changes||0)) return authResponse({error:'Active bridge not found.'},404);
+    return authResponse({success:true,message:'Account mode and execution preference updated. The local MT5 bridge must also be configured and connected to the matching account mode.',accountMode,executionEnabled:body.executionEnabled});
   }
   const revoke=path.match(/^\/mt5\/bridges\/([a-f0-9-]+)\/revoke$/i);
   if(revoke && request.method==='POST'){
@@ -1525,6 +1539,16 @@ async function userBridgeRoutes(request,env,path){
   return null;
 }
 async function userQueueSignal(env,signal){
+  if (!signal || !["BUY", "SELL"].includes(signal.decision) || signal.symbol !== SYMBOL ||
+      Number(signal.confidence) < MIN_CONFIDENCE || Number(signal.setupScore) < A_PLUS_MIN_SCORE ||
+      !Number.isFinite(Number(signal.entry)) || !Number.isFinite(Number(signal.stopLoss)) ||
+      !signal.candleTime || !["A_PLUS_ONLY"].includes(signal.strategy)) {
+    return { queued: 0, bridges: 0, skipped: true, reason: "Signal did not pass the server-side A+ queue validation." };
+  }
+  if ((signal.decision === "BUY" && Number(signal.stopLoss) >= Number(signal.entry)) ||
+      (signal.decision === "SELL" && Number(signal.stopLoss) <= Number(signal.entry))) {
+    return { queued: 0, bridges: 0, skipped: true, reason: "Invalid stop-loss direction." };
+  }
   await ensureUserBridgeTables(env);
   const rows=await env.DB.prepare(`SELECT b.id,b.user_id FROM mt5_bridges b JOIN users u ON u.id=b.user_id WHERE b.status='active' AND u.status='active'`).all();
   const strategy='A_PLUS_ONLY';
