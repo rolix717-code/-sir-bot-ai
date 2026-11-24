@@ -123,6 +123,8 @@ def volume_for_risk(symbol, order_type, price, sl, balance, risk_pct):
 
 
 def execute_live(signal, settings):
+    if not EXECUTION_ENABLED:
+        raise RuntimeError('Local execution is OFF. Set SIRBOT_EXECUTION_ENABLED=true only after completing DEMO verification.')
     if not settings.get('enabled'):
         raise RuntimeError('MT5 execution is disabled for this bridge connection.')
     account=mt5.account_info()
@@ -130,6 +132,13 @@ def execute_live(signal, settings):
     account_mode = account_mode_name(account.trade_mode)
     if account_mode == 'UNSUPPORTED':
         raise RuntimeError('Account mode not supported. Use an MT5 DEMO or REAL account; contest accounts are rejected.')
+    requested_demo = bool(settings.get('demoOnly', True))
+    if requested_demo and account_mode != 'DEMO':
+        raise RuntimeError('Account-mode mismatch: this bridge is authorised for DEMO only, but the connected MT5 account is not DEMO.')
+    if not requested_demo and account_mode != 'REAL':
+        raise RuntimeError('Account-mode mismatch: this bridge is authorised for REAL only, but the connected MT5 account is not REAL.')
+    if account_mode == 'REAL' and DEMO_ONLY:
+        raise RuntimeError('Local REAL trading safety lock is ON. A separate reviewed configuration is required to permit real-money orders.')
     if not account.trade_allowed or not account.trade_expert:
         raise RuntimeError('MT5 account or Expert Advisor trading permission is disabled.')
     max_positions=min(LOCAL_MAX_POSITIONS,int(settings.get('maxPositions') or 5),5)
