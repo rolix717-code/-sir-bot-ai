@@ -4,8 +4,8 @@ const TCHAVI_URL = "https://tchavi.com/api/v1/chat/completions";
 
 const SYMBOL = "XAUUSD";
 const TIMEFRAMES = ["M5", "M15", "H1", "H4"];
-const A_PLUS_MIN_SCORE = 74;
-const MIN_CONFIDENCE = 64;
+const A_PLUS_MIN_SCORE = 85;
+const MIN_CONFIDENCE = 85;
 const SIGNAL_TTL = 86400;
 const MAX_M5_AGE_MS = 20 * 60 * 1000;
 const ACCURACY_PREFIX = "accuracy:signal:";
@@ -491,17 +491,17 @@ function validateAI(data) {
   };
 }
 
-function strategyProfile(value) {
-  const strategy = String(value || "NORMAL").toUpperCase();
-  if (strategy === "AGGRESSIVE_SCALPER") return {
-    id: strategy, label: "Aggressive AI Scalper", confidence: 52, score: 58,
-    entryTimeframe: "M5", context: ["M15", "H1"],
-    prompt: "Prioritise more frequent M5 momentum, breakout and pullback opportunities. M15 may be aligned or neutral; reject a setup when M15 clearly opposes it. H1 is context, not a veto. Require at least two independent evidence groups (trend/momentum, structure/liquidity, or price action). Avoid chasing extended candles and reject unsuitable volatility or unreliable data. Never manufacture trades."
-  };
+function strategyProfile(_value) {
+  // Single public strategy: A+ XAUUSD setups only. Any legacy strategy
+  // parameter is intentionally ignored so old clients cannot enable scalping.
   return {
-    id: "NORMAL", label: "Normal AI Trader", confidence: 64, score: 74,
-    entryTimeframe: "M5", context: ["M15", "H1", "H4"],
-    prompt: "Use a balanced multi-timeframe approach. M15 should confirm the trade direction and at least one of H1 or H4 should agree; the remaining higher timeframe is context, not an automatic veto. M5 is used for entry timing. Prefer at least two independent evidence groups (trend/momentum, structure/liquidity, or price action). Wait when M15 conflicts or evidence is weak."
+    id: "A_PLUS_ONLY",
+    label: "SIR BOT AI — A+ ONLY",
+    confidence: MIN_CONFIDENCE,
+    score: A_PLUS_MIN_SCORE,
+    entryTimeframe: "M5",
+    context: ["M15", "H1", "H4"],
+    prompt: "Only accept exceptional, independently confirmed XAUUSD setups. Prefer no trade over a marginal setup."
   };
 }
 
@@ -616,7 +616,7 @@ Return ONLY JSON:
 Decision: BUY, SELL, or WAIT.
 Trend: BULLISH, BEARISH, or SIDEWAYS.
 Confidence: number from 0 to 100.
-Do not require all four timeframes to point in the same direction. For Normal AI Trader, M15 and at least one of H1/H4 should agree. For Aggressive AI Scalper, M15 must confirm while H1 is contextual. Choose WAIT if M15 opposes the setup, market data is stale, or evidence is weak. Do not fabricate a high confidence score. The deterministic setup-score gate is ${profile.score}/100 for this profile. Prefer valid opportunities over excessive filtering, but choose WAIT whenever M15 conflicts, market data is stale, or at least two independent evidence groups do not support the setup.
+Do not require all four timeframes to point in the same direction. For the single A+ profile, M15 must confirm and higher-timeframe context must agree. Choose WAIT if M15 opposes the setup, market data is stale, or evidence is weak. Do not fabricate a high confidence score. The deterministic setup-score gate is ${profile.score}/100 for this profile. Prefer valid opportunities over excessive filtering, but choose WAIT whenever M15 conflicts, market data is stale, or at least two independent evidence groups do not support the setup.
 Confidence is not a guaranteed win probability.
 `;
 
@@ -1076,7 +1076,7 @@ function aiInput(market) {
 }
 
 async function runAnalysis(env, notify = false, requestedStrategy = "NORMAL") {
-  const profile = strategyProfile(requestedStrategy);
+  const profile = strategyProfile("A_PLUS_ONLY");
   const latestPrice = await getLatestPrice(env, "M5");
   const freshness = checkFreshness(latestPrice);
 
@@ -1112,16 +1112,11 @@ async function runAnalysis(env, notify = false, requestedStrategy = "NORMAL") {
   const m15Opposes = (direction === "BUY" && m15Trend === "BEARISH") ||
     (direction === "SELL" && m15Trend === "BULLISH");
   const minimumScore = profile.score;
-  // Aggressive mode may take an M5 setup while M15 is neutral, but never
-  // when M15 clearly points the other way. Normal mode still requires alignment.
   const selectedEvidenceGroups = (direction === "BUY" ? intelligence.buy : intelligence.sell).evidenceGroups || 0;
-  // Aggressive mode may trade a supported M5 setup when M15 is sideways.
-  // It still rejects a clearly opposing M15 trend and requires two evidence groups.
-  const timeframeAllowed = profile.id === "AGGRESSIVE_SCALPER"
-    ? (!m15Opposes && (m15Confirms || (m15Trend === "SIDEWAYS" && selectedEvidenceGroups >= 2)))
-    : m15Confirms;
-  const qualified = score >= minimumScore && timeframeAllowed &&
-    (profile.id !== "AGGRESSIVE_SCALPER" || selectedEvidenceGroups >= 2);
+  // A+ only: require M15 direction confirmation and at least two independent
+  // evidence groups. Sideways or opposing M15 conditions are not A+ confirmation.
+  const timeframeAllowed = m15Confirms && !m15Opposes;
+  const qualified = score >= minimumScore && timeframeAllowed && selectedEvidenceGroups >= 2;
   const analysis = {
     decision: qualified ? direction : "WAIT",
     trend: direction === "BUY" ? "BULLISH" : direction === "SELL" ? "BEARISH" : "SIDEWAYS",
@@ -1131,7 +1126,7 @@ async function runAnalysis(env, notify = false, requestedStrategy = "NORMAL") {
     intelligenceReasons: (direction === "BUY" ? intelligence.buy.reasons : intelligence.sell.reasons),
     reasoning: qualified
       ? `${profile.label}: ${direction} setup passed the deterministic confluence filter. ${intelligence.reasons.join("; ")}`
-      : `No qualifying setup. Best ${direction} score: ${score}/100; required: ${minimumScore}/100. M15 trend: ${m15Trend}; evidence groups: ${selectedEvidenceGroups}/3. ${profile.id === "AGGRESSIVE_SCALPER" ? "M15 opposition or fewer than two independent evidence groups blocks the setup" : "M15 alignment is required"}.`,
+      : `No A+ setup. Best ${direction} score: ${score}/100; required: ${minimumScore}/100. M15 trend: ${m15Trend}; evidence groups: ${selectedEvidenceGroups}/3. A+ requires M15 direction confirmation and at least two independent evidence groups.`,
     risk_warning: "Technical-rule analysis only. Scores are not probabilities of profit. Verify spread, execution conditions and risk before trading."
   };
   let signal = makeSignal(analysis, market.M5.indicators, profile);
@@ -1140,10 +1135,8 @@ async function runAnalysis(env, notify = false, requestedStrategy = "NORMAL") {
     const m15Direction = market.M15.indicators.trend;
     const m15OpposesSignal = (signal.decision === "BUY" && m15Direction === "BEARISH") ||
       (signal.decision === "SELL" && m15Direction === "BULLISH");
-    const aligned = profile.id === "AGGRESSIVE_SCALPER"
-      ? !m15OpposesSignal
-      : higherTimeframesAgree(signal.decision, market);
-    if (!aligned) signal = { decision: "WAIT", strategy: profile.id, reason: profile.id === "AGGRESSIVE_SCALPER" ? "M15 momentum does not confirm the M5 entry." : "M15, H1 and H4 do not confirm the M5 direction." };
+    const aligned = higherTimeframesAgree(signal.decision, market);
+    if (!aligned) signal = { decision: "WAIT", strategy: profile.id, reason: "A+ confirmation failed: M15 and higher-timeframe direction must agree." };
   }
 
   let telegram = { sent: false, duplicate: false };
@@ -1377,7 +1370,7 @@ async function scheduledAnalysis(env) {
       }
     }
 
-    // One active XAUUSD signal is shared by Normal and Aggressive strategies.
+    // One active XAUUSD signal at a time. Only the single A+ strategy runs.
     // TP1/TP2 do not release the lock; only confirmed TP3 or SL resolution does.
     const activeRecords = await listAccuracyRecords(env);
     const activeSignal = activeRecords.find(r => r.symbol === SYMBOL && r.status === "PENDING");
@@ -1389,15 +1382,9 @@ async function scheduledAnalysis(env) {
       return;
     }
 
-    const results = await Promise.all([
-      runAnalysis(env, false, "NORMAL"),
-      runAnalysis(env, false, "AGGRESSIVE_SCALPER")
-    ]);
-    const candidates = results
-      .filter(r => r.success && r.signal && ["BUY", "SELL"].includes(r.signal.decision))
-      .sort((a, b) => (b.signal.setupScore || 0) - (a.signal.setupScore || 0));
+    const results = [await runAnalysis(env, false, "A_PLUS_ONLY")];
     const broadcasts = [];
-    const selected = candidates[0];
+    const selected = results.find(r => r.success && r.signal && ["BUY", "SELL"].includes(r.signal.decision));
     if (selected) {
       await recordSignalForTracking(env, selected.signal);
       const sent = await sendUniqueSignal(env, selected.signal);
@@ -1540,7 +1527,7 @@ async function userBridgeRoutes(request,env,path){
 async function userQueueSignal(env,signal){
   await ensureUserBridgeTables(env);
   const rows=await env.DB.prepare(`SELECT b.id,b.user_id FROM mt5_bridges b JOIN users u ON u.id=b.user_id WHERE b.status='active' AND u.status='active'`).all();
-  const strategy=String(signal.strategy||'NORMAL').toUpperCase()==='AGGRESSIVE_SCALPER'?'AGGRESSIVE_SCALPER':'NORMAL';
+  const strategy='A_PLUS_ONLY';
   const now=new Date(), expires=new Date(now.getTime()+5*60*1000), sid=await sha256([strategy,signal.symbol||SYMBOL,signal.timeframe||'M5',signal.candleTime,signal.decision].join('|'));
   let queued=0;
   for(const b of (rows.results||[])){
