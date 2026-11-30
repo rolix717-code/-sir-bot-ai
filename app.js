@@ -172,7 +172,7 @@ document.addEventListener("DOMContentLoaded", () => {
      const displayPrice=v=>v===null||v===undefined||v===""?"Not readable":Number.isFinite(Number(v))?Number(v).toFixed(3):"Not readable";
      $("visionEntry").textContent=displayPrice(a.entry);$("visionSL").textContent=displayPrice(a.stop_loss);
      $("visionTP1").textContent=displayPrice(a.take_profit_1);$("visionTP2").textContent=displayPrice(a.take_profit_2);
-     $("visionTP3").textContent=displayPrice(a.take_profit_3);$("visionSupport").textContent=displayPrice(a.support);
+     $("visionSupport").textContent=displayPrice(a.support);
      $("visionResistance").textContent=displayPrice(a.resistance);
      $("visionReasoning").textContent=a.reasoning||"No reasoning provided.";
      $("visionWarning").textContent=a.risk_warning||"Screenshot-only analysis. Verify all levels against live market data.";
