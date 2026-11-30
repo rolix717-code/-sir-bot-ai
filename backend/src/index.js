@@ -92,7 +92,7 @@ async function enqueueMT5Signal(env, signal) {
     ON CONFLICT(symbol, timeframe, candle_time, decision) DO NOTHING
   `).bind(
     signalId, signal.symbol || SYMBOL, signal.timeframe || "M5", signal.decision,
-    signal.entry, signal.stopLoss, signal.tp1, signal.tp2, signal.tp3,
+    signal.entry, signal.stopLoss, signal.tp1, signal.tp2, signal.tp2,
     signal.confidence, signal.setupScore, signal.candleTime,
     now.toISOString(), expires.toISOString()
   ).run();
@@ -126,7 +126,7 @@ async function mt5NextSignal(env) {
       stopLoss: claimed.stop_loss,
       tp1: claimed.tp1,
       tp2: claimed.tp2,
-      tp3: claimed.tp3,
+      // No third target is exposed. Legacy database column mirrors TP2.
       confidence: claimed.confidence,
       setupScore: claimed.setup_score,
       candleTime: claimed.candle_time,
@@ -663,18 +663,16 @@ function makeSignal(analysis, ind, profile = strategyProfile("NORMAL")) {
 
   const entry = ind.price;
   const distance = ind.atr * 1.5;
-  let sl, tp1, tp2, tp3;
+  let sl, tp1, tp2;
 
   if (analysis.decision === "BUY") {
     sl = entry - distance;
     tp1 = entry + distance;
     tp2 = entry + distance * 2;
-    tp3 = entry + distance * 3;
   } else {
     sl = entry + distance;
     tp1 = entry - distance;
     tp2 = entry - distance * 2;
-    tp3 = entry - distance * 3;
   }
 
   return {
@@ -683,7 +681,7 @@ function makeSignal(analysis, ind, profile = strategyProfile("NORMAL")) {
     stopLoss: Number(sl.toFixed(3)),
     tp1: Number(tp1.toFixed(3)),
     tp2: Number(tp2.toFixed(3)),
-    tp3: Number(tp3.toFixed(3)),
+    tp3: Number(tp2.toFixed(3)), // legacy DB/MT5 compatibility only; TP2 is final target
     confidence: analysis.confidence, setupScore: analysis.setupScore, trend: analysis.trend,
     candleTime: ind.candleTime, reasoning: [analysis.reasoning, ...(analysis.intelligenceReasons || []).slice(0, 5).map(x => `• ${x}`)].filter(Boolean).join("\n"),
     confluence: analysis.intelligenceReasons || [],
@@ -787,7 +785,6 @@ function formatSignal(signal) {
 🛑 STOP LOSS: ${signal.stopLoss}
 🎯 TP1: ${signal.tp1}
 🎯 TP2: ${signal.tp2}
-🎯 TP3: ${signal.tp3}
 ━━━━━━━━━━━━━━━━━━
 📈 TREND: ${signal.trend}
 🧠 AI SCORE: ${signal.confidence}/100
@@ -847,7 +844,7 @@ async function recordSignalForTracking(env, signal) {
     takeProfit: signal.tp1,
     tp1: signal.tp1,
     tp2: signal.tp2,
-    tp3: signal.tp3,
+    tp3: signal.tp2, // legacy storage compatibility; no third target is published or tracked
     strategy: signal.strategy || "NORMAL",
     hitTargets: [],
     confidence: signal.confidence,
@@ -897,7 +894,7 @@ async function monitorPendingSignals(env) {
 
   const candles = await getCandles(env, "M5");
   const events = [];
-  const targets = ["tp1", "tp2", "tp3"];
+  const targets = ["tp1", "tp2"];
 
   for (const record of pending) {
     const laterCandles = candles.filter(c => c.timestamp > record.entryTimestamp);
@@ -939,11 +936,11 @@ async function monitorPendingSignals(env) {
         events.push(targetEvent);
         record.pendingNotifications = [...(record.pendingNotifications || []), targetEvent];
         changed = true;
-        if (targetName === "tp3") {
+        if (targetName === "tp2") {
           record.status = "RESOLVED";
           record.outcome = "WIN";
-          record.exitPrice = Number(record.tp3);
-          record.resolutionReason = "TP3 reached; all take-profit targets were reached.";
+          record.exitPrice = Number(record.tp2);
+          record.resolutionReason = "TP2 reached; final take-profit target was reached.";
           record.resolutionCandle = candle.time;
           record.resolvedAt = new Date().toISOString();
           break;
@@ -995,7 +992,6 @@ ${isStop ? "🛑 STOP LOSS HIT" : `✅ ${target} HIT`} — SIR BOT AI
 🛑 STOP LOSS: ${record.stopLoss}
 🎯 TP1: ${record.tp1 ?? record.takeProfit}
 🎯 TP2: ${record.tp2 ?? "N/A"}
-🎯 TP3: ${record.tp3 ?? "N/A"}
 📌 EVENT: ${isStop ? "STOP LOSS" : `${target} reached`}
 📉 PRICE: ${record.exitPrice}
 🕒 TIME: ${record.lastHitAt || record.resolvedAt || new Date().toISOString()}
@@ -1017,7 +1013,7 @@ Tracked signals: ${report.total}
 Resolved signals: ${report.resolved}
 🎯 Completed-signal rate: ${rate}
 ━━━━━━━━━━━━━━━━━━
-Method: reports each TP1, TP2, and TP3 hit; SL ends tracking. Levels touched in the same M5 candle as SL are treated conservatively as SL.
+Method: reports TP1 and TP2 hits; TP2 or SL ends tracking. Levels touched in the same M5 candle as SL are treated conservatively as SL.
 If both are touched in one candle, it is counted as an SL.
 This is historical signal tracking, not guaranteed future performance.
 Telegram broadcasts: clear BUY/SELL signals only
@@ -1338,7 +1334,7 @@ function kampalaTime() {
 }
 
 async function scheduledAnalysis(env) {
-  // Telegram broadcast policy: send valid BUY/SELL signals and each TP1/TP2/TP3/SL
+  // Telegram broadcast policy: send valid BUY/SELL signals and TP1/TP2/SL
   // BUY/SELL signal messages only. WAIT decisions, TP/SL reports, market summaries,
   // and system errors are never broadcast to subscribers.
   try {
@@ -1371,7 +1367,7 @@ async function scheduledAnalysis(env) {
     }
 
     // One active XAUUSD signal at a time. Only the single A+ strategy runs.
-    // TP1/TP2 do not release the lock; only confirmed TP3 or SL resolution does.
+    // TP1 does not release the lock; confirmed TP2 or SL resolution does.
     const activeRecords = await listAccuracyRecords(env);
     const activeSignal = activeRecords.find(r => r.symbol === SYMBOL && r.status === "PENDING");
     if (activeSignal) {
@@ -1556,7 +1552,7 @@ async function userQueueSignal(env,signal){
   let queued=0;
   for(const b of (rows.results||[])){
     const r=await env.DB.prepare(`INSERT INTO mt5_user_signal_queue(bridge_id,user_id,signal_id,symbol,timeframe,decision,entry,stop_loss,tp1,tp2,tp3,confidence,setup_score,candle_time,created_at,expires_at,strategy)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(bridge_id,signal_id) DO NOTHING`).bind(b.id,b.user_id,sid,signal.symbol||SYMBOL,signal.timeframe||'M5',signal.decision,signal.entry,signal.stopLoss,signal.tp1,signal.tp2,signal.tp3,signal.confidence,signal.setupScore,signal.candleTime,now.toISOString(),expires.toISOString(),strategy).run();
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(bridge_id,signal_id) DO NOTHING`).bind(b.id,b.user_id,sid,signal.symbol||SYMBOL,signal.timeframe||'M5',signal.decision,signal.entry,signal.stopLoss,signal.tp1,signal.tp2,signal.tp2,signal.confidence,signal.setupScore,signal.candleTime,now.toISOString(),expires.toISOString(),strategy).run();
     queued+=(r.meta?.changes||0);
   }
   return {queued,bridges:(rows.results||[]).length,signalId:sid};
@@ -1572,7 +1568,7 @@ async function mt5BridgeRoutes(request,env,path){
     await env.DB.prepare(`UPDATE mt5_user_signal_queue SET status='PENDING',claimed_at=NULL WHERE bridge_id=? AND status='CLAIMED' AND claimed_at < ?`).bind(bridge.id,new Date(Date.now()-90000).toISOString()).run();
     const row=await env.DB.prepare(`UPDATE mt5_user_signal_queue SET status='CLAIMED',claimed_at=? WHERE id=(SELECT id FROM mt5_user_signal_queue WHERE bridge_id=? AND status='PENDING' AND expires_at>? ORDER BY created_at LIMIT 1) AND status='PENDING' RETURNING *`).bind(now,bridge.id,now).first();
     if(!row) return response({success:true,signal:null,execution:{enabled:false,demoOnly:true}});
-    return response({success:true,signal:{signalId:row.signal_id,symbol:row.symbol,timeframe:row.timeframe,strategy:row.strategy||'NORMAL',decision:row.decision,entry:row.entry,stopLoss:row.stop_loss,tp1:row.tp1,tp2:row.tp2,tp3:row.tp3,confidence:row.confidence,setupScore:row.setup_score,candleTime:row.candle_time,expiresAt:row.expires_at},execution:{enabled:Boolean(bridge.execution_enabled),demoOnly:Boolean(bridge.demo_only),symbol:bridge.symbol,riskPercent:bridge.risk_percent,maxPositions:bridge.max_positions,dailyLossLimit:bridge.daily_loss_limit}});
+    return response({success:true,signal:{signalId:row.signal_id,symbol:row.symbol,timeframe:row.timeframe,strategy:row.strategy||'NORMAL',decision:row.decision,entry:row.entry,stopLoss:row.stop_loss,tp1:row.tp1,tp2:row.tp2,confidence:row.confidence,setupScore:row.setup_score,candleTime:row.candle_time,expiresAt:row.expires_at},execution:{enabled:Boolean(bridge.execution_enabled),demoOnly:Boolean(bridge.demo_only),symbol:bridge.symbol,riskPercent:bridge.risk_percent,maxPositions:bridge.max_positions,dailyLossLimit:bridge.daily_loss_limit}});
   }
   if(path==='/mt5/ack-signal' && request.method==='POST'){
     const body=await jsonBody(request), sid=String(body.signalId||''), result=String(body.result||'').toUpperCase();
@@ -1794,7 +1790,7 @@ export default {
         if (request.method !== "POST") return response({ error: "POST method required." }, 405);
         if (!authorized(request, env)) return response({ error: "Unauthorized." }, 401);
         const active = (await listAccuracyRecords(env)).find(r => r.symbol === SYMBOL && r.status === "PENDING");
-        if (active) return response({ success: false, error: "An XAUUSD signal is already active. Wait until TP3 or SL is confirmed.", activeSignal: { decision: active.decision, strategy: active.strategy, hitTargets: active.hitTargets || [] } }, 409);
+        if (active) return response({ success: false, error: "An XAUUSD signal is already active. Wait until TP2 or SL is confirmed.", activeSignal: { decision: active.decision, strategy: active.strategy, hitTargets: active.hitTargets || [] } }, 409);
         const result = await runAnalysis(env, false, "NORMAL");
         if (result.success && result.signal && ["BUY", "SELL"].includes(result.signal.decision)) {
           await recordSignalForTracking(env, result.signal);
