@@ -1689,6 +1689,116 @@ async function authRoutes(request, env, path) {
   return null;
 }
 
+
+// -------------------------
+// MARZPAY BOT PURCHASES
+// -------------------------
+async function ensureBotOrdersTable(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS bot_purchase_orders (
+    reference TEXT PRIMARY KEY,
+    marzpay_uuid TEXT,
+    customer_name TEXT,
+    customer_email TEXT,
+    phone_number TEXT NOT NULL,
+    amount_ugx INTEGER NOT NULL,
+    usd_price REAL NOT NULL DEFAULT 50,
+    exchange_rate REAL,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    provider TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_bot_orders_status ON bot_purchase_orders(status, created_at)`).run();
+}
+
+async function getBotPriceUGX(env) {
+  // Override with BOT_PRICE_UGX if you prefer a fixed UGX amount.
+  if (env.BOT_PRICE_UGX) {
+    const fixed = Math.round(Number(env.BOT_PRICE_UGX));
+    if (!Number.isFinite(fixed) || fixed < 500) throw new Error('BOT_PRICE_UGX must be at least 500.');
+    return { amount: fixed, rate: fixed / 50 };
+  }
+  const fx = await fetch('https://open.er-api.com/v6/latest/USD', { signal: AbortSignal.timeout(10000) });
+  if (!fx.ok) throw new Error('Could not retrieve the current USD/UGX exchange rate. Try again later.');
+  const data = await fx.json();
+  const rate = Number(data?.rates?.UGX);
+  if (data?.result !== 'success' || !Number.isFinite(rate) || rate <= 0) throw new Error('USD/UGX exchange rate is unavailable.');
+  return { amount: Math.round(50 * rate), rate };
+}
+
+function uuidV4() { return crypto.randomUUID(); }
+
+async function createMarzPayCollection(request, env) {
+  if (request.method !== 'POST') return response({ error: 'POST method required.' }, 405);
+  if (!env.MARZPAY_BASE64_AUTH) {
+    return response({ error: 'MarzPay Base64 authentication is not configured in Cloudflare.' }, 503);
+  }
+  await ensureBotOrdersTable(env);
+  const body = await request.json().catch(() => ({}));
+  const phone = String(body.phone_number || '').trim();
+  const name = String(body.customer_name || '').trim().slice(0, 100);
+  const email = String(body.customer_email || '').trim().slice(0, 160);
+  if (!/^\+256[0-9]{9}$/.test(phone)) return response({ error: 'Enter a valid Uganda phone number in +256 format.' }, 400);
+  if (!name) return response({ error: 'Customer name is required.' }, 400);
+
+  const price = await getBotPriceUGX(env);
+  if (price.amount < 500 || price.amount > 10000000) return response({ error: 'The converted bot price is outside MarzPay Uganda collection limits.' }, 400);
+  const reference = uuidV4();
+  const now = new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO bot_purchase_orders(reference,customer_name,customer_email,phone_number,amount_ugx,usd_price,exchange_rate,status,created_at,updated_at)
+    VALUES(?,?,?,?,?,50,?,'INITIATING',?,?)`).bind(reference,name,email,phone,price.amount,price.rate,now,now).run();
+
+    const upstream = await fetch('https://wallet.wearemarz.com/api/v1/collect-money', {
+    method: 'POST',
+    headers: { Authorization: `Basic ${env.MARZPAY_BASE64_AUTH.trim()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      amount: price.amount, phone_number: phone, country: 'UG', reference,
+      description: 'SIR BOT AI trading bot purchase ($50)'
+    }),
+    signal: AbortSignal.timeout(20000)
+  });
+  const result = await upstream.json().catch(() => ({}));
+  if (!upstream.ok || result.status !== 'success') {
+    await env.DB.prepare(`UPDATE bot_purchase_orders SET status='FAILED',updated_at=? WHERE reference=?`).bind(new Date().toISOString(),reference).run();
+    return response({ error: result.message || result.error || 'MarzPay could not start the payment. Please try again.', details: result.errors || undefined }, 502);
+  }
+  const tx = result.data?.transaction || result.transaction || {};
+  await env.DB.prepare(`UPDATE bot_purchase_orders SET marzpay_uuid=?,status='PENDING',updated_at=? WHERE reference=?`)
+    .bind(tx.uuid || null,new Date().toISOString(),reference).run();
+  return response({ success: true, reference, amount: price.amount, currency: 'UGX', usd_price: 50, exchange_rate: price.rate, status: tx.status || 'processing', message: 'Payment prompt sent. Approve it on your phone.' });
+}
+
+async function getBotOrderStatus(request, env, url) {
+  if (request.method !== 'GET') return response({ error: 'GET method required.' }, 405);
+  const reference = url.searchParams.get('reference') || '';
+  if (!/^[0-9a-f-]{36}$/i.test(reference)) return response({ error: 'A valid order reference is required.' }, 400);
+  await ensureBotOrdersTable(env);
+  const row = await env.DB.prepare(`SELECT reference,marzpay_uuid,amount_ugx,usd_price,status,created_at,updated_at FROM bot_purchase_orders WHERE reference=?`).bind(reference).first();
+  if (!row) return response({ error: 'Order not found.' }, 404);
+
+  // No webhook is used: retrieve the transaction directly from MarzPay whenever status is checked.
+  if (row.marzpay_uuid && row.status !== 'PAID' && row.status !== 'FAILED' && row.status !== 'CANCELLED') {
+    if (!env.MARZPAY_BASE64_AUTH) return response({ error: 'MarzPay Base64 authentication is not configured.' }, 503);
+    const upstream = await fetch(`https://wallet.wearemarz.com/api/v1/transactions/${encodeURIComponent(row.marzpay_uuid)}`, {
+      headers: { Authorization: `Basic ${env.MARZPAY_BASE64_AUTH.trim()}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(15000)
+    });
+    const result = await upstream.json().catch(() => ({}));
+    if (upstream.ok) {
+      const tx = result.data?.transaction || result.transaction || result.data || {};
+      const state = String(tx.status || '').toLowerCase();
+      const nextStatus = state === 'completed' ? 'PAID' : state === 'failed' ? 'FAILED' : state === 'cancelled' ? 'CANCELLED' : null;
+      if (nextStatus) {
+        await env.DB.prepare(`UPDATE bot_purchase_orders SET status=?,provider=COALESCE(?,provider),updated_at=? WHERE reference=? AND status!='PAID'`)
+          .bind(nextStatus, tx.provider || null, new Date().toISOString(), reference).run();
+        row.status = nextStatus;
+      }
+    }
+  }
+  delete row.marzpay_uuid;
+  return response({ success: true, order: row, admin_contact: '+256758760840', instruction: row.status === 'PAID' ? 'Payment received. Contact admin for bot approval and delivery.' : 'Payment is not yet confirmed. Approve the payment prompt and check again.' });
+}
+
 // -------------------------
 // WORKER
 // -------------------------
@@ -1701,6 +1811,9 @@ export default {
     if (request.method === "OPTIONS") return cors();
 
     try {
+      if (path === "/payments/marzpay/collect") return await createMarzPayCollection(request, env);
+      if (path === "/payments/marzpay/status") return await getBotOrderStatus(request, env, url);
+
       if (path === "/mt5/next-signal" || path === "/mt5/ack-signal" || path === "/mt5/heartbeat") {
         const bridgeResult = await mt5BridgeRoutes(request, env, path);
         if (bridgeResult) return bridgeResult;
