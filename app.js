@@ -52,7 +52,7 @@ document.addEventListener("DOMContentLoaded", () => {
  }
  // Navigation
  const pages=document.querySelectorAll(".page"),navItems=document.querySelectorAll(".nav-item"),sidebar=$("sidebar");
- const titles={overview:"Overview",market:"Live Market",intelligence:"AI Intelligence",vision:"AI Vision Scanner",indicators:"Technical Indicators",risk:"Risk Center",account:"Trading Account",admin:"Admin Users"};
+ const titles={overview:"Overview",market:"Live Market",intelligence:"AI Intelligence",vision:"AI Vision Scanner",indicators:"Technical Indicators",risk:"Risk Center",account:"Buy Trading Bot",admin:"Admin Users"};
  function openPage(name){
    if(name==="admin"&&signedUser?.role!=="admin")return;
    pages.forEach(p=>p.classList.toggle("active",p.id===`page-${name}`));
@@ -119,13 +119,26 @@ document.addEventListener("DOMContentLoaded", () => {
  $("riskPct").addEventListener("input",e=>$("riskValue").textContent=e.target.value+"%");
 
 
- // MT5 account form is intentionally preview-only until the authenticated VPS vault is deployed.
- const connectAccountButton=$("connectAccountButton");
- if(connectAccountButton)connectAccountButton.addEventListener("click",()=>{
-   const broker=$("accountBroker").value,login=$("accountLogin").value.trim(),server=$("accountServer").value.trim(),password=$("accountPassword").value;
-   if(!broker||!login||!server||!password){message("accountConnectMessage","Choose a broker and complete all fields to preview the connection flow.");return;}
-   $("accountPassword").value="";
-   message("accountConnectMessage","Preview only: no credentials were sent or saved. The secure Cloudflare-to-VPS account connection must be completed before real MT5 details can be accepted.");
+ // Bot purchase checkout UI. Payment execution must be connected server-side to MarzPay.
+ let selectedBotPayment="mtn";
+ const paymentCard=$("botPaymentCard");
+ $("showBotPayment")?.addEventListener("click",()=>{paymentCard.classList.remove("hidden");paymentCard.scrollIntoView({behavior:"smooth",block:"start"});});
+ document.querySelectorAll("[data-payment]").forEach(btn=>btn.addEventListener("click",()=>{
+   selectedBotPayment=btn.dataset.payment;
+   document.querySelectorAll("[data-payment]").forEach(x=>x.classList.toggle("selected",x===btn));
+   $("mobileMoneyFields").classList.toggle("hidden",selectedBotPayment==="trc20");
+   $("trc20Fields").classList.toggle("hidden",selectedBotPayment!=="trc20");
+   message("botPaymentMessage",selectedBotPayment==="trc20"?"Send USDT using the TRC20 address shown, then contact admin with your transaction hash.":"Enter the mobile money number you want to pay from.");
+ }));
+ $("copyBotWallet")?.addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("botWalletAddress").textContent.trim());message("botPaymentMessage","TRC20 wallet address copied.");}catch{message("botPaymentMessage","Please copy the wallet address manually.");}});
+ $("botPaymentContinue")?.addEventListener("click",()=>{
+   if(selectedBotPayment==="trc20"){
+     message("botPaymentMessage","Send $50 USDT on TRC20, then contact admin at +256 758 760 840 with your transaction hash. Do not send on another network.");
+     return;
+   }
+   const phone=$("botPayerPhone").value.trim();
+   if(!phone){message("botPaymentMessage","Enter the mobile money number to pay from.");return;}
+   message("botPaymentMessage","MarzPay checkout is not yet activated on the server. Please contact admin to arrange payment. No money has been requested or charged.");
  });
 
  // AI Vision Scanner: screenshot-only analysis; no live execution.

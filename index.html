@@ -4,7 +4,7 @@
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#080a0f">
 <title>SIR BOT AI | Professional Trading Terminal</title>
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 <section id="authScreen" class="auth-screen">
@@ -41,7 +41,7 @@
      <button class="nav-item" data-page="vision"><span>▧</span> AI Vision Scanner</button>
     <button class="nav-item" data-page="indicators"><span>⌁</span> Indicators</button>
     <button class="nav-item" data-page="risk"><span>◇</span> Risk Center</button>
-    <button class="nav-item" data-page="account"><span>▣</span> Trading Account</button>
+    <button class="nav-item" data-page="account"><span>🤖</span> Buy Trading Bot</button>
     <button class="nav-item admin-only hidden" data-page="admin"><span>⚙</span> Admin Users</button>
   </nav>
   <div class="sidebar-bottom"><div class="system-box"><span class="live-dot"></span><div><b>SYSTEM STATUS</b><small id="sidebarStatus">Connecting...</small></div></div><div class="sidebar-brand">SIR BOT AI © 2026</div></div>
@@ -102,29 +102,28 @@
 
 
 <section class="page" id="page-account">
- <div class="page-heading"><span class="eyebrow">BROKER ACCOUNT</span><h1>Trading Account</h1><p>Connect an MT5 account and monitor its trading statistics.</p></div>
- <article class="card account-connect-card">
-  <div class="card-heading"><div><span class="eyebrow">MT5 CONNECTION</span><h3>Connect your broker account</h3></div><span class="status-pill">NOT CONNECTED</span></div>
-  <div class="account-form-grid">
-   <label>Broker<select id="accountBroker" class="vision-select"><option value="">Choose broker</option><option>Exness</option><option>XM</option><option>HFM</option><option>JustMarkets</option><option>IC Markets</option><option>Pepperstone</option><option>Other</option></select></label>
-   <label>MT5 account login<input id="accountLogin" type="text" inputmode="numeric" autocomplete="off" placeholder="Enter MT5 account number"></label>
-   <label>Broker server<input id="accountServer" type="text" autocomplete="off" placeholder="e.g. Exness-MT5Real..."></label>
-   <label>MT5 trading password<input id="accountPassword" type="password" autocomplete="new-password" placeholder="Do not enter a real password yet"></label>
+ <div class="page-heading"><span class="eyebrow">SIR BOT AI STORE</span><h1>Get Your Trading Bot</h1><p>Unlock the SIR BOT AI experience with a one-time purchase.</p></div>
+ <article class="card bot-purchase-hero">
+  <div class="bot-visual-wrap" aria-label="Animated SIR BOT AI robot illustration" role="img">
+   <div class="bot-orbit orbit-one"></div><div class="bot-orbit orbit-two"></div><div class="bot-spark spark-a">✦</div><div class="bot-spark spark-b">✧</div>
+   <div class="bot-robot"><div class="bot-antenna"></div><div class="bot-head"><span class="bot-ear left"></span><span class="bot-ear right"></span><div class="bot-eyes"><i></i><i></i></div><div class="bot-mouth"></div></div><div class="bot-neck"></div><div class="bot-body"><div class="bot-core">S</div><span class="bot-arm left"></span><span class="bot-arm right"></span></div><div class="bot-shadow"></div></div>
   </div>
-  <button class="gold-button" id="connectAccountButton" type="button">CONNECT MT5 ACCOUNT</button>
-  <p class="form-message" id="accountConnectMessage">Secure VPS connection is not configured yet. This form is a preview only; do not enter or submit real broker credentials.</p>
-  <p class="tiny">Never use your broker website password. When account connection is enabled, credentials must be sent over an authenticated encrypted connection and stored encrypted. They must never be visible to other customers or exposed in the browser.</p>
+  <div class="bot-offer"><span class="status-pill bot-live-pill"><i class="live-dot"></i> BOT ACCESS</span><span class="eyebrow">SIR BOT AI · GOLD EDITION</span><h2>One bot. Smarter trading insights.</h2><p>Purchase access to the SIR BOT AI package. After payment, your order will be reviewed by the admin before delivery.</p><div class="bot-price"><small>ONE-TIME PRICE</small><strong>$50</strong><span>USD equivalent in UGX at checkout</span></div><button class="gold-button" id="showBotPayment">PURCHASE BOT <span>→</span></button><small class="bot-secure-note">Secure payment · Admin verification before activation</small>
+  </div>
  </article>
- <div class="account-metrics-grid">
-  <article class="metric-card"><span>BALANCE</span><h2 id="accountBalance">—</h2><small>Broker account balance</small></article>
-  <article class="metric-card"><span>EQUITY</span><h2 id="accountEquity">—</h2><small>Balance plus floating P/L</small></article>
-  <article class="metric-card"><span>FREE MARGIN</span><h2 id="accountFreeMargin">—</h2><small>Available margin</small></article>
-  <article class="metric-card"><span>FLOATING P/L</span><h2 id="accountFloatingPL">—</h2><small>Open trade profit/loss</small></article>
- </div>
- <article class="card"><div class="card-heading"><div><span class="eyebrow">ACCOUNT ACTIVITY</span><h3>Account overview</h3></div><span class="status-pill">AWAITING CONNECTION</span></div>
-  <div class="account-details-grid"><div><small>ACCOUNT TYPE</small><b id="accountType">—</b></div><div><small>LEVERAGE</small><b id="accountLeverage">—</b></div><div><small>TRADING SERVER</small><b id="accountServerView">—</b></div><div><small>OPEN POSITIONS</small><b id="accountOpenPositions">—</b></div><div><small>MARGIN LEVEL</small><b id="accountMarginLevel">—</b></div><div><small>LAST UPDATED</small><b id="accountLastUpdated">—</b></div></div>
-  <div class="divider"></div><h3>Open positions</h3><div class="table-wrap"><table><thead><tr><th>SYMBOL</th><th>TYPE</th><th>VOLUME</th><th>OPEN PRICE</th><th>PROFIT / LOSS</th></tr></thead><tbody><tr><td colspan="5" class="muted">Connect an MT5 account to view open positions.</td></tr></tbody></table></div>
+ <article class="card bot-payment-card hidden" id="botPaymentCard">
+  <div class="card-heading"><div><span class="eyebrow">CHECKOUT</span><h3>Choose payment method</h3></div><span class="status-pill">$50 USD</span></div>
+  <div class="payment-options">
+   <button type="button" class="payment-option selected" data-payment="mtn"><span class="payment-icon mtn-icon">MTN</span><span><b>MTN Mobile Money</b><small>Pay in UGX · MarzPay</small></span><i>›</i></button>
+   <button type="button" class="payment-option" data-payment="airtel"><span class="payment-icon airtel-icon">A</span><span><b>Airtel Money</b><small>Pay in UGX · MarzPay</small></span><i>›</i></button>
+   <button type="button" class="payment-option" data-payment="trc20"><span class="payment-icon usdt-icon">₮</span><span><b>USDT · TRC20</b><small>Pay with crypto</small></span><i>›</i></button>
+  </div>
+  <div id="mobileMoneyFields" class="mobile-money-fields"><label>Mobile Money number<input id="botPayerPhone" type="tel" inputmode="tel" placeholder="e.g. 07XXXXXXXX"></label><p class="tiny">A payment prompt will be requested after MarzPay is securely configured.</p></div>
+  <div id="trc20Fields" class="trc20-fields hidden"><label>USDT TRC20 wallet address</label><div class="wallet-copy"><code id="botWalletAddress">TXpPfKiu9XX126KnppyCATq2nnX9pveVDx</code><button type="button" class="outline-button" id="copyBotWallet">COPY</button></div><p class="tiny">Send the exact $50 USDT amount on the TRON (TRC20) network only. Contact admin with your transaction hash.</p></div>
+  <button class="gold-button" id="botPaymentContinue">CONTINUE TO PAYMENT</button><p class="form-message" id="botPaymentMessage" aria-live="polite">Select a payment method to continue.</p>
+  <div class="admin-contact-box"><b>After paying</b><span>Contact admin and share your payment reference for verification and bot delivery.</span><a href="https://wa.me/256758760840" target="_blank" rel="noopener">CONTACT ADMIN · +256 758 760 840</a></div>
  </article>
+ <div class="bot-benefit-grid"><article class="metric-card"><span>01 · PAYMENT</span><h3>Choose method</h3><small>MTN, Airtel or USDT TRC20.</small></article><article class="metric-card"><span>02 · VERIFY</span><h3>Admin review</h3><small>Your payment is checked before approval.</small></article><article class="metric-card"><span>03 · DELIVERY</span><h3>Get access</h3><small>Admin contacts you to arrange delivery.</small></article></div>
 </section>
 
 <section class="page" id="page-admin"><div class="page-heading"><span class="eyebrow">ADMINISTRATION</span><h1>User Management</h1><p>Review registrations and activate or disable member accounts.</p></div>
@@ -134,5 +133,5 @@
 </main></div>
 <script>
 (()=>{const ids=['overviewChart','marketPageChart'];const charts=[];function init(){ids.forEach(id=>{const c=document.getElementById(id);if(!c)return;const ctx=c.getContext('2d');let seed=0;function draw(){const dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;c.width=w*dpr;c.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);ctx.strokeStyle='rgba(111,151,201,.12)';ctx.lineWidth=1;for(let y=25;y<h;y+=42){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}for(let x=35;x<w;x+=65){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke()}const count=Math.max(30,Math.floor(w/10)),step=w/(count+2);let price=h*.52;const pts=[];for(let i=0;i<count;i++){const drift=Math.sin((i+seed)*.18)*1.4+(Math.random()-.48)*12;const open=price;price=Math.max(22,Math.min(h-22,price+drift));const close=price;const up=close<open;const x=(i+1)*step;const high=Math.min(open,close)-(Math.random()*7+2);const low=Math.max(open,close)+(Math.random()*7+2);ctx.strokeStyle=up?'#35e0a1':'#ff6685';ctx.fillStyle=up?'#35e0a1':'#ff6685';ctx.globalAlpha=.9;ctx.beginPath();ctx.moveTo(x,high);ctx.lineTo(x,low);ctx.stroke();ctx.fillRect(x-2.4,Math.min(open,close),4.8,Math.max(3,Math.abs(close-open)));pts.push([x,close])}ctx.globalAlpha=1;ctx.beginPath();pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.strokeStyle='#67e8f9';ctx.lineWidth=1.5;ctx.shadowColor='#67e8f9';ctx.shadowBlur=8;ctx.stroke();ctx.shadowBlur=0;seed+=1}draw();const timer=setInterval(draw,900);charts.push(timer);});}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();window.addEventListener('resize',()=>{charts.forEach(clearInterval);charts.length=0;init()})})();
-</script><script src="app.js?v=14"></script>
+</script><script src="app.js?v=15"></script>
 </body></html>
