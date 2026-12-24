@@ -1712,28 +1712,15 @@ async function ensureBotOrdersTable(env) {
 }
 
 async function getBotPriceUGX(env) {
-  // Fixed product price: USD 40, converted automatically to UGX.
-  // BOT_PRICE_UGX is intentionally not used so an old Cloudflare
-  // override cannot accidentally push the collection above MarzPay's limit.
-  const fx = await fetch('https://open.er-api.com/v6/latest/USD', {
-    signal: AbortSignal.timeout(10000)
-  });
-  if (!fx.ok) {
-    throw new Error('Could not retrieve the current USD/UGX exchange rate. Try again later.');
+  // Fixed Uganda collection amount configured in Cloudflare Worker Variables.
+  // Set BOT_PRICE_UGX = 170000 in the production environment.
+  const fixed = Number(env.BOT_PRICE_UGX);
+
+  if (!Number.isInteger(fixed) || fixed < 500 || fixed > 200000) {
+    throw new Error('Set BOT_PRICE_UGX in Cloudflare to an amount between 500 and 200000.');
   }
 
-  const data = await fx.json();
-  const rate = Number(data?.rates?.UGX);
-  if (data?.result !== 'success' || !Number.isFinite(rate) || rate <= 0) {
-    throw new Error('USD/UGX exchange rate is unavailable.');
-  }
-
-  const amount = Math.round(40 * rate);
-  if (amount < 500 || amount > 200000) {
-    throw new Error(`The $40 converted amount is UGX ${amount.toLocaleString('en-US')}, outside MarzPay's UGX 200,000 collection limit.`);
-  }
-
-  return { amount, rate };
+  return { amount: fixed, rate: null };
 }
 
 function uuidV4() { return crypto.randomUUID(); }
@@ -1752,9 +1739,7 @@ async function createMarzPayCollection(request, env) {
   if (!name) return response({ error: 'Customer name is required.' }, 400);
 
   const price = await getBotPriceUGX(env);
-  if (price.amount < 500 || price.amount > 200000) {
-    return response({ error: `The converted $40 price is UGX ${price.amount.toLocaleString('en-US')}, above MarzPay's UGX 200,000 limit.`, amount: price.amount, exchange_rate: price.rate }, 400);
-  }
+  if (price.amount < 500 || price.amount > 200000) return response({ error: 'The bot price must be between UGX 500 and UGX 200,000 for MarzPay.' }, 400);
   const reference = uuidV4();
   const now = new Date().toISOString();
   await env.DB.prepare(`INSERT INTO bot_purchase_orders(reference,customer_name,customer_email,phone_number,amount_ugx,usd_price,exchange_rate,status,created_at,updated_at)
@@ -1765,14 +1750,14 @@ async function createMarzPayCollection(request, env) {
     headers: { Authorization: `Basic ${env.MARZPAY_BASE64_AUTH.trim()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       amount: price.amount, phone_number: phone, country: 'UG', reference,
-      description: 'SIR BOT AI trading bot purchase ($40)'
+      description: 'SIR BOT AI trading bot purchase (UGX fixed price)'
     }),
     signal: AbortSignal.timeout(20000)
   });
   const result = await upstream.json().catch(() => ({}));
   if (!upstream.ok || result.status !== 'success') {
     await env.DB.prepare(`UPDATE bot_purchase_orders SET status='FAILED',updated_at=? WHERE reference=?`).bind(new Date().toISOString(),reference).run();
-    return response({ error: result.message || result.error || 'MarzPay could not start the payment. Please try again.', amount: price.amount, currency: 'UGX', usd_price: 40, exchange_rate: price.rate, details: result.errors || undefined }, 502);
+    return response({ error: result.message || result.error || 'MarzPay could not start the payment. Please try again.', details: result.errors || undefined }, 502);
   }
   const tx = result.data?.transaction || result.transaction || {};
   await env.DB.prepare(`UPDATE bot_purchase_orders SET marzpay_uuid=?,status='PENDING',updated_at=? WHERE reference=?`)
