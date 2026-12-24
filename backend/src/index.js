@@ -1716,14 +1716,14 @@ async function getBotPriceUGX(env) {
   if (env.BOT_PRICE_UGX) {
     const fixed = Math.round(Number(env.BOT_PRICE_UGX));
     if (!Number.isFinite(fixed) || fixed < 500) throw new Error('BOT_PRICE_UGX must be at least 500.');
-    return { amount: fixed, rate: fixed / 45 };
+    return { amount: fixed, rate: fixed / 40 };
   }
   const fx = await fetch('https://open.er-api.com/v6/latest/USD', { signal: AbortSignal.timeout(10000) });
   if (!fx.ok) throw new Error('Could not retrieve the current USD/UGX exchange rate. Try again later.');
   const data = await fx.json();
   const rate = Number(data?.rates?.UGX);
   if (data?.result !== 'success' || !Number.isFinite(rate) || rate <= 0) throw new Error('USD/UGX exchange rate is unavailable.');
-  return { amount: Math.round(50 * rate), rate };
+  return { amount: Math.round(40 * rate), rate };
 }
 
 function uuidV4() { return crypto.randomUUID(); }
