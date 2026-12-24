@@ -52,7 +52,7 @@ document.addEventListener("DOMContentLoaded", () => {
  }
  // Navigation
  const pages=document.querySelectorAll(".page"),navItems=document.querySelectorAll(".nav-item"),sidebar=$("sidebar");
- const titles={overview:"Overview",market:"Live Market",intelligence:"AI Intelligence",vision:"AI Vision Scanner",indicators:"Technical Indicators",risk:"Risk Center",account:"Buy Trading Bot",admin:"Admin Users"};
+ const titles={overview:"Overview",market:"Live Market",intelligence:"AI Intelligence",vision:"AI Vision Scanner",indicators:"Technical Indicators",risk:"Risk Center",account:"Trading Account",admin:"Admin Users"};
  function openPage(name){
    if(name==="admin"&&signedUser?.role!=="admin")return;
    pages.forEach(p=>p.classList.toggle("active",p.id===`page-${name}`));
@@ -119,26 +119,13 @@ document.addEventListener("DOMContentLoaded", () => {
  $("riskPct").addEventListener("input",e=>$("riskValue").textContent=e.target.value+"%");
 
 
- // Bot purchase checkout UI. Payment execution must be connected server-side to MarzPay.
- let selectedBotPayment="mtn";
- const paymentCard=$("botPaymentCard");
- $("showBotPayment")?.addEventListener("click",()=>{paymentCard.classList.remove("hidden");paymentCard.scrollIntoView({behavior:"smooth",block:"start"});});
- document.querySelectorAll("[data-payment]").forEach(btn=>btn.addEventListener("click",()=>{
-   selectedBotPayment=btn.dataset.payment;
-   document.querySelectorAll("[data-payment]").forEach(x=>x.classList.toggle("selected",x===btn));
-   $("mobileMoneyFields").classList.toggle("hidden",selectedBotPayment==="trc20");
-   $("trc20Fields").classList.toggle("hidden",selectedBotPayment!=="trc20");
-   message("botPaymentMessage",selectedBotPayment==="trc20"?"Send USDT using the TRC20 address shown, then contact admin with your transaction hash.":"Enter the mobile money number you want to pay from.");
- }));
- $("copyBotWallet")?.addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("botWalletAddress").textContent.trim());message("botPaymentMessage","TRC20 wallet address copied.");}catch{message("botPaymentMessage","Please copy the wallet address manually.");}});
- $("botPaymentContinue")?.addEventListener("click",()=>{
-   if(selectedBotPayment==="trc20"){
-     message("botPaymentMessage","Send $50 USDT on TRC20, then contact admin at +256 758 760 840 with your transaction hash. Do not send on another network.");
-     return;
-   }
-   const phone=$("botPayerPhone").value.trim();
-   if(!phone){message("botPaymentMessage","Enter the mobile money number to pay from.");return;}
-   message("botPaymentMessage","MarzPay checkout is not yet activated on the server. Please contact admin to arrange payment. No money has been requested or charged.");
+ // MT5 account form is intentionally preview-only until the authenticated VPS vault is deployed.
+ const connectAccountButton=$("connectAccountButton");
+ if(connectAccountButton)connectAccountButton.addEventListener("click",()=>{
+   const broker=$("accountBroker").value,login=$("accountLogin").value.trim(),server=$("accountServer").value.trim(),password=$("accountPassword").value;
+   if(!broker||!login||!server||!password){message("accountConnectMessage","Choose a broker and complete all fields to preview the connection flow.");return;}
+   $("accountPassword").value="";
+   message("accountConnectMessage","Preview only: no credentials were sent or saved. The secure Cloudflare-to-VPS account connection must be completed before real MT5 details can be accepted.");
  });
 
  // AI Vision Scanner: screenshot-only analysis; no live execution.
@@ -195,6 +182,67 @@ document.addEventListener("DOMContentLoaded", () => {
    finally{visionAnalyze.disabled=!visionFile.files?.[0];visionAnalyze.textContent="✦ ANALYZE CHART IMAGE";}
  });
 
+
+ // SIR BOT AI bot purchase: MarzPay Base64 API, no webhook.
+ const botMethod=$("botPaymentMethod");
+ if(botMethod){
+   const phoneInput=$("botPhone");
+   const buyButton=$("buyBotButton");
+   const setPurchaseMessage=(text)=>message("botPurchaseMessage",text);
+   botMethod.addEventListener("change",()=>{
+     const mobile=botMethod.value==="MOBILE_MONEY";
+     $("botPhoneWrap")?.classList.toggle("hidden",!mobile);
+     $("botTxWrap")?.classList.toggle("hidden",mobile);
+   });
+   buyButton.addEventListener("click",async()=>{
+     if(botMethod.value==="TRC20"){
+       setPurchaseMessage("USDT TRC20 is handled manually. Send payment only to the wallet shown, then contact admin with your transaction hash.");
+       return;
+     }
+     let phone=String(phoneInput?.value||"").replace(/[\s()-]/g,"");
+     if(/^0[0-9]{9}$/.test(phone)) phone="+256"+phone.slice(1);
+     else if(/^256[0-9]{9}$/.test(phone)) phone="+"+phone;
+     if(!/^\+256[0-9]{9}$/.test(phone)){
+       setPurchaseMessage("Enter a valid Uganda mobile money number, e.g. 07XXXXXXXX or +2567XXXXXXXX.");
+       return;
+     }
+     buyButton.disabled=true;buyButton.textContent="REQUESTING PAYMENT...";
+     setPurchaseMessage("Connecting securely to MarzPay...");
+     try{
+       const started=await request("/payments/marzpay/collect",{
+         method:"POST",
+         body:JSON.stringify({phone_number:phone,customer_name:signedUser?.name||signedUser?.full_name||signedUser?.email||"SIR BOT AI customer",customer_email:signedUser?.email||""})
+       });
+       if(!started.success||!started.reference) throw new Error(started.error||"MarzPay did not return a payment reference.");
+       setPurchaseMessage(`Payment prompt requested: UGX ${Number(started.amount||0).toLocaleString()}. Approve the prompt on ${phone}. Reference: ${started.reference}. Waiting for confirmation...`);
+       let attempts=0;
+       const poll=async()=>{
+         attempts++;
+         try{
+           const status=await request(`/payments/marzpay/status?reference=${encodeURIComponent(started.reference)}`);
+           const order=status.order||{};
+           if(order.status==="PAID"){
+             setPurchaseMessage(`PAYMENT CONFIRMED. UGX ${Number(order.amount_ugx||started.amount).toLocaleString()} received. Contact admin on +256 758 760 840 for bot approval and delivery. Reference: ${started.reference}`);
+             buyButton.disabled=false;buyButton.textContent="PAYMENT CONFIRMED";return;
+           }
+           if(["FAILED","CANCELLED"].includes(order.status)){
+             setPurchaseMessage(`Payment ${order.status.toLowerCase()}. No bot access has been issued. You can try again or contact admin. Reference: ${started.reference}`);
+             buyButton.disabled=false;buyButton.textContent="TRY PAYMENT AGAIN";return;
+           }
+           if(attempts>=45){
+             setPurchaseMessage(`Payment is still pending. Approve the mobile money prompt if it is on your phone. Reference: ${started.reference}`);
+             buyButton.disabled=false;buyButton.textContent="CONTINUE TO PAYMENT";return;
+           }
+           setTimeout(poll,4000);
+         }catch(err){
+           if(attempts>=45){setPurchaseMessage(`Could not confirm payment yet: ${err.message}. Reference: ${started.reference}`);buyButton.disabled=false;buyButton.textContent="CONTINUE TO PAYMENT";return;}
+           setTimeout(poll,5000);
+         }
+       };
+       setTimeout(poll,4000);
+     }catch(err){setPurchaseMessage(`MarzPay payment could not be started: ${err.message}`);buyButton.disabled=false;buyButton.textContent="CONTINUE TO PAYMENT";}
+   });
+ }
 
  async function loadUsers(){
    $("usersTable").innerHTML='<tr><td colspan="5">Loading users...</td></tr>';
