@@ -1701,7 +1701,7 @@ async function ensureBotOrdersTable(env) {
     customer_email TEXT,
     phone_number TEXT NOT NULL,
     amount_ugx INTEGER NOT NULL,
-    usd_price REAL NOT NULL DEFAULT 50,
+    usd_price REAL NOT NULL DEFAULT 40,
     exchange_rate REAL,
     status TEXT NOT NULL DEFAULT 'PENDING',
     provider TEXT,
@@ -1712,18 +1712,28 @@ async function ensureBotOrdersTable(env) {
 }
 
 async function getBotPriceUGX(env) {
-  // Override with BOT_PRICE_UGX if you prefer a fixed UGX amount.
-  if (env.BOT_PRICE_UGX) {
-    const fixed = Math.round(Number(env.BOT_PRICE_UGX));
-    if (!Number.isFinite(fixed) || fixed < 500) throw new Error('BOT_PRICE_UGX must be at least 500.');
-    return { amount: fixed, rate: fixed / 40 };
+  // Fixed product price: USD 40, converted automatically to UGX.
+  // BOT_PRICE_UGX is intentionally not used so an old Cloudflare
+  // override cannot accidentally push the collection above MarzPay's limit.
+  const fx = await fetch('https://open.er-api.com/v6/latest/USD', {
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!fx.ok) {
+    throw new Error('Could not retrieve the current USD/UGX exchange rate. Try again later.');
   }
-  const fx = await fetch('https://open.er-api.com/v6/latest/USD', { signal: AbortSignal.timeout(10000) });
-  if (!fx.ok) throw new Error('Could not retrieve the current USD/UGX exchange rate. Try again later.');
+
   const data = await fx.json();
   const rate = Number(data?.rates?.UGX);
-  if (data?.result !== 'success' || !Number.isFinite(rate) || rate <= 0) throw new Error('USD/UGX exchange rate is unavailable.');
-  return { amount: Math.round(40 * rate), rate };
+  if (data?.result !== 'success' || !Number.isFinite(rate) || rate <= 0) {
+    throw new Error('USD/UGX exchange rate is unavailable.');
+  }
+
+  const amount = Math.round(40 * rate);
+  if (amount < 500 || amount > 200000) {
+    throw new Error(`The $40 converted amount is UGX ${amount.toLocaleString('en-US')}, outside MarzPay's UGX 200,000 collection limit.`);
+  }
+
+  return { amount, rate };
 }
 
 function uuidV4() { return crypto.randomUUID(); }
@@ -1742,30 +1752,32 @@ async function createMarzPayCollection(request, env) {
   if (!name) return response({ error: 'Customer name is required.' }, 400);
 
   const price = await getBotPriceUGX(env);
-  if (price.amount < 500 || price.amount > 10000000) return response({ error: 'The converted bot price is outside MarzPay Uganda collection limits.' }, 400);
+  if (price.amount < 500 || price.amount > 200000) {
+    return response({ error: `The converted $40 price is UGX ${price.amount.toLocaleString('en-US')}, above MarzPay's UGX 200,000 limit.`, amount: price.amount, exchange_rate: price.rate }, 400);
+  }
   const reference = uuidV4();
   const now = new Date().toISOString();
   await env.DB.prepare(`INSERT INTO bot_purchase_orders(reference,customer_name,customer_email,phone_number,amount_ugx,usd_price,exchange_rate,status,created_at,updated_at)
-    VALUES(?,?,?,?,?,50,?,'INITIATING',?,?)`).bind(reference,name,email,phone,price.amount,price.rate,now,now).run();
+    VALUES(?,?,?,?,?,40,?,'INITIATING',?,?)`).bind(reference,name,email,phone,price.amount,price.rate,now,now).run();
 
     const upstream = await fetch('https://wallet.wearemarz.com/api/v1/collect-money', {
     method: 'POST',
     headers: { Authorization: `Basic ${env.MARZPAY_BASE64_AUTH.trim()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       amount: price.amount, phone_number: phone, country: 'UG', reference,
-      description: 'SIR BOT AI trading bot purchase ($50)'
+      description: 'SIR BOT AI trading bot purchase ($40)'
     }),
     signal: AbortSignal.timeout(20000)
   });
   const result = await upstream.json().catch(() => ({}));
   if (!upstream.ok || result.status !== 'success') {
     await env.DB.prepare(`UPDATE bot_purchase_orders SET status='FAILED',updated_at=? WHERE reference=?`).bind(new Date().toISOString(),reference).run();
-    return response({ error: result.message || result.error || 'MarzPay could not start the payment. Please try again.', details: result.errors || undefined }, 502);
+    return response({ error: result.message || result.error || 'MarzPay could not start the payment. Please try again.', amount: price.amount, currency: 'UGX', usd_price: 40, exchange_rate: price.rate, details: result.errors || undefined }, 502);
   }
   const tx = result.data?.transaction || result.transaction || {};
   await env.DB.prepare(`UPDATE bot_purchase_orders SET marzpay_uuid=?,status='PENDING',updated_at=? WHERE reference=?`)
     .bind(tx.uuid || null,new Date().toISOString(),reference).run();
-  return response({ success: true, reference, amount: price.amount, currency: 'UGX', usd_price: 50, exchange_rate: price.rate, status: tx.status || 'processing', message: 'Payment prompt sent. Approve it on your phone.' });
+  return response({ success: true, reference, amount: price.amount, currency: 'UGX', usd_price: 40, exchange_rate: price.rate, status: tx.status || 'processing', message: 'Payment prompt sent. Approve it on your phone.' });
 }
 
 async function getBotOrderStatus(request, env, url) {
