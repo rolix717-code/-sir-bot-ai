@@ -129,5 +129,34 @@
 </main></div>
 <script>
 (()=>{const ids=['overviewChart','marketPageChart'];const charts=[];function init(){ids.forEach(id=>{const c=document.getElementById(id);if(!c)return;const ctx=c.getContext('2d');let seed=0;function draw(){const dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;c.width=w*dpr;c.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);ctx.strokeStyle='rgba(111,151,201,.12)';ctx.lineWidth=1;for(let y=25;y<h;y+=42){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}for(let x=35;x<w;x+=65){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke()}const count=Math.max(30,Math.floor(w/10)),step=w/(count+2);let price=h*.52;const pts=[];for(let i=0;i<count;i++){const drift=Math.sin((i+seed)*.18)*1.4+(Math.random()-.48)*12;const open=price;price=Math.max(22,Math.min(h-22,price+drift));const close=price;const up=close<open;const x=(i+1)*step;const high=Math.min(open,close)-(Math.random()*7+2);const low=Math.max(open,close)+(Math.random()*7+2);ctx.strokeStyle=up?'#35e0a1':'#ff6685';ctx.fillStyle=up?'#35e0a1':'#ff6685';ctx.globalAlpha=.9;ctx.beginPath();ctx.moveTo(x,high);ctx.lineTo(x,low);ctx.stroke();ctx.fillRect(x-2.4,Math.min(open,close),4.8,Math.max(3,Math.abs(close-open)));pts.push([x,close])}ctx.globalAlpha=1;ctx.beginPath();pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.strokeStyle='#67e8f9';ctx.lineWidth=1.5;ctx.shadowColor='#67e8f9';ctx.shadowBlur=8;ctx.stroke();ctx.shadowBlur=0;seed+=1}draw();const timer=setInterval(draw,900);charts.push(timer);});}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();window.addEventListener('resize',()=>{charts.forEach(clearInterval);charts.length=0;init()})})();
-</script><script src="app.js?v=15"></script>
+</script>
+<!-- SIR TRADES Christmas celebration -->
+<div id="christmasSnow" aria-hidden="true"></div>
+<div id="christmasToast" role="status" aria-live="polite"><button id="christmasClose" aria-label="Close">×</button><div class="xmas-kicker">✦ SEASON’S GREETINGS ✦</div><strong>Merry Christmas!</strong><p>Wishing everyone joy, peace and success this festive season.</p><b>— SIR TRADES</b></div>
+<button id="christmasMusic" type="button" aria-label="Play Christmas music">♫ Play Christmas music</button>
+<style>
+#christmasSnow{position:fixed;inset:0;z-index:9990;pointer-events:none;overflow:hidden}
+.xmas-flake{position:absolute;top:-24px;color:#fff;text-shadow:0 0 8px #bfeaff;opacity:.9;animation:xmasFall linear infinite}
+@keyframes xmasFall{to{transform:translate3d(var(--drift),110vh,0) rotate(360deg)}}
+#christmasToast{position:fixed;z-index:10000;top:22px;left:50%;transform:translate(-50%,-160%);width:min(420px,calc(100vw - 28px));padding:22px 24px 20px;text-align:center;border:1px solid #e8c96e;border-radius:18px;background:linear-gradient(145deg,#123c31,#091b25 72%);box-shadow:0 18px 65px #000b;color:#fff;transition:transform .65s cubic-bezier(.2,.85,.25,1)}
+#christmasToast.show{transform:translate(-50%,0)}#christmasToast .xmas-kicker{font-size:10px;letter-spacing:3px;color:#f6d77c;font-weight:800}#christmasToast strong{display:block;font-size:28px;margin:8px 0;color:#ffe7a0}#christmasToast p{font-size:13px;line-height:1.5;color:#e2eee9;margin:0 0 10px}#christmasToast>b{font-size:12px;letter-spacing:2px;color:#8ce2c2}#christmasClose{position:absolute;right:10px;top:8px;border:0;background:none;color:#fff;font-size:24px;cursor:pointer}
+#christmasMusic{position:fixed;z-index:9995;right:16px;bottom:18px;border:1px solid #e8c96e;border-radius:30px;padding:11px 16px;background:linear-gradient(110deg,#155b45,#173b56);color:#fff;font-weight:700;font-size:12px;box-shadow:0 8px 25px #0006;cursor:pointer}
+@media(prefers-reduced-motion:reduce){.xmas-flake{animation-duration:30s!important}}
+</style>
+<script>
+(()=>{
+ const snow=document.getElementById('christmasSnow');
+ for(let i=0;i<65;i++){const f=document.createElement('span');f.className='xmas-flake';f.textContent=Math.random()>.75?'✧':'❄';f.style.left=Math.random()*100+'%';f.style.fontSize=(8+Math.random()*13)+'px';f.style.animationDuration=(7+Math.random()*13)+'s';f.style.animationDelay=(-Math.random()*18)+'s';f.style.setProperty('--drift',(Math.random()*100-50)+'px');snow.appendChild(f)}
+ const toast=document.getElementById('christmasToast');setTimeout(()=>toast.classList.add('show'),1200);document.getElementById('christmasClose').onclick=()=>toast.classList.remove('show');setTimeout(()=>toast.classList.remove('show'),11500);
+ // A short, synthesized public-domain-style Christmas carol motif; starts only after a user tap.
+ let audio=null,playing=false,stopTimer=null;const btn=document.getElementById('christmasMusic');
+ btn.addEventListener('click',()=>{if(playing){clearTimeout(stopTimer);audio&&audio.close();audio=null;playing=false;btn.textContent='♫ Play Christmas music';return}
+ const AC=window.AudioContext||window.webkitAudioContext;if(!AC){btn.textContent='Music unavailable';return}audio=new AC();playing=true;btn.textContent='♫ Stop Christmas music';
+ const notes=[392,392,440,392,523,494,392,392,440,392,587,523,392,392,784,659,523,494,440,698,698,659,523,587,523];let t=audio.currentTime+.08;
+ notes.forEach((hz,i)=>{const o=audio.createOscillator(),g=audio.createGain();o.type='sine';o.frequency.value=hz;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.10,t+.025);g.gain.exponentialRampToValueAtTime(.0001,t+.28);o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+.3);t+=.34});
+ stopTimer=setTimeout(()=>{audio&&audio.close();audio=null;playing=false;btn.textContent='♫ Play Christmas music'},notes.length*340+500);
+ });
+})();
+</script>
+<script src="app.js?v=15"></script>
 </body></html>
